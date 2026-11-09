@@ -12,6 +12,10 @@
   </div>
 </header>
 
+{% if relay_error %}
+<div class="banner banner-warn" role="alert">{{ icon("warn") }}<span><b>Relay session login failed</b> — videos over 20 MB are rejected until it is regenerated. On the server run <code>sudo tgyt relay</code>. Telegram said: <code>{{ relay_error }}</code></span></div>
+{% endif %}
+
 <div id="dashboard-live" class="rise" style="--i:1" data-live-region data-live-all
      hx-get="/partials/dashboard-jobs" hx-trigger="every 30s, every 3s [!window.__sseLive]" hx-swap="innerHTML">
   {% include "partials/dashboard_live.html" %}

@@ -17,6 +17,7 @@ Large (>20MB) downloads instead go through the MTProto relay -- see
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import os
 import re
 import signal
@@ -27,7 +28,7 @@ from pyrogram.enums import ParseMode
 import structlog
 import uvicorn
 
-from bot import security
+from bot import relay, security
 from bot.config import ENV_FILE, INTERNAL_WEB_PROXY_PORT, apply_db_overrides, settings
 from bot.logging_setup import configure_logging
 from bot.queue import JobQueue
@@ -39,6 +40,8 @@ log = structlog.get_logger(__name__)
 SESSION_DIR = os.path.dirname(settings.db_path) or "."
 SELFSIGNED_CERT = "/etc/tgyt/tls/selfsigned.crt"
 SELFSIGNED_KEY = "/etc/tgyt/tls/selfsigned.key"
+RELAY_START_TIMEOUT_S = 60.0
+RELAY_ALERT_TIMEOUT_S = 15.0
 
 
 def _blank_admin_password_in_env_file() -> None:
@@ -93,6 +96,31 @@ def _build_uvicorn_config(app) -> uvicorn.Config:
     )
 
 
+async def _start_relay(bot_client: pyrogram.Client, user_client: pyrogram.Client) -> pyrogram.Client | None:
+    """Logs the relay account in. A revoked or invalid session (e.g. AUTH_KEY_UNREGISTERED) must not
+    crash the bot: run without the relay (files over 20 MB are rejected) and tell the owner."""
+    try:
+        await asyncio.wait_for(user_client.start(), timeout=RELAY_START_TIMEOUT_S)
+    except Exception as exc:
+        reason = f"{type(exc).__name__}: {exc}" if str(exc) else type(exc).__name__
+        relay.mark_failed(reason)
+        log.error("main.relay_login_failed", error=reason,
+                  msg="Relay session rejected; files over 20 MB will be refused. Regenerate it: sudo tgyt relay")
+        with contextlib.suppress(Exception):
+            if user_client.is_connected:
+                await user_client.disconnect()
+        try:
+            await asyncio.wait_for(
+                bot_client.send_message(settings.owner_tg_id, relay.owner_alert_text(reason), parse_mode=ParseMode.HTML),
+                timeout=RELAY_ALERT_TIMEOUT_S,
+            )
+        except Exception as alert_exc:
+            log.warning("main.relay_alert_failed", error=str(alert_exc))
+        return None
+    relay.mark_ok()
+    return user_client
+
+
 async def run() -> None:
     if settings.oauth_mode == "hostname" and not settings.public_host:
         log.error("main.missing_public_host", msg="OAUTH_MODE=hostname requires PUBLIC_HOST to be set.")
@@ -136,7 +164,7 @@ async def _serve(store: Store) -> None:
 
     await bot_client.start()
     if user_client:
-        await user_client.start()
+        user_client = await _start_relay(bot_client, user_client)
 
     from bot.handlers import register_all
     from web.app import create_app

@@ -6,6 +6,7 @@ import time
 
 from fastapi import APIRouter, Request
 
+from bot import relay
 from bot.config import settings
 from web.flash import pop_flashes
 from web.live import MOVING_STATES, job_view, row_progress
@@ -103,6 +104,7 @@ async def dashboard(request: Request):
     templates = request.app.state.templates
     ctx = await _dashboard_context(request)
     ctx["flashes"] = pop_flashes(request)
+    ctx["relay_error"] = relay.login_error()
     return templates.TemplateResponse(request, "dashboard.html", ctx)
 
 

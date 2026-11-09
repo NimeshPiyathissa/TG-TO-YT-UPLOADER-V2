@@ -11,7 +11,7 @@ from pyrogram import filters
 from pyrogram.enums import ParseMode
 from pyrogram.types import Message
 
-from bot import access
+from bot import access, relay
 from bot.config import settings
 from bot.downloader import InsufficientDisk, check_disk_space
 from bot.queue import JobQueue
@@ -61,6 +61,13 @@ def register(app: pyrogram.Client, store: Store, queue: JobQueue) -> None:
             got_mb = size / 1024 / 1024
             max_mb = settings.max_file_bytes / 1024 / 1024
             await message.reply(f"📦 That file is {got_mb:.0f} MB, over the {max_mb:.0f} MB limit.")
+            return
+
+        if size > 20 * 1024 * 1024 and relay.login_error():
+            await message.reply(
+                "📦 That file is over 20 MB, and the relay account that downloads large files can't log in "
+                "right now. The owner has been told. Files up to 20 MB still work."
+            )
             return
 
         if size > 20 * 1024 * 1024 and not settings.user_session:
