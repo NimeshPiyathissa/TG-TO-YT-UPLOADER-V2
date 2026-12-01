@@ -895,9 +895,12 @@ cmd_update() {
     install -m 0644 "$INSTALL_DIR/deploy/tgyt-backup.service" "$INSTALL_DIR/deploy/tgyt-backup.timer" /etc/systemd/system/
     systemctl daemon-reload
     systemctl start tgyt
+    # Count restarts from HERE: systemd keeps NRestarts from an earlier crash loop (it is only reset when
+    # a running unit is stopped), and that history must not fail a healthy new version.
+    local restarts_before; restarts_before="$(systemctl show tgyt -p NRestarts --value 2>/dev/null || echo 0)"
 
     # 4. health check; roll back automatically on failure
-    if run "Waiting for the new version to prove itself (up to ~1.5 min)" health_ok "$since" 0; then
+    if run "Waiting for the new version to prove itself (up to ~1.5 min)" health_ok "$since" "${restarts_before:-0}"; then
         ok "Updated: v$old_version → v$new_version. Previous version kept for 'tgyt rollback'."
         refresh_nginx
     else

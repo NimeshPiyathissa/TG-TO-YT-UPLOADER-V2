@@ -417,3 +417,27 @@ def test_update_from_a_folder_keeps_the_git_checkout():
     text = (ROOT / "deploy" / "tgyt").read_text(encoding="utf-8")
     line = next(ln for ln in text.splitlines() if '"$from/" "$SRC_DIR/"' in ln)
     assert "--delete" in line and "--exclude '.git'" in line
+
+
+def test_update_health_check_ignores_restarts_from_before_the_update():
+    """A crash loop before the update left NRestarts high; a healthy new version must still pass."""
+    text = (ROOT / "deploy" / "tgyt").read_text(encoding="utf-8")
+    update = text.split("cmd_update() {")[1].split("\nupdate_rollback()")[0]
+    assert 'health_ok "$since" 0' not in update
+    start = update.index("systemctl start tgyt")
+    baseline = update.index("NRestarts", start)
+    assert baseline < update.index("health_ok", start)
+
+
+def test_health_ok_compares_restarts_against_the_given_baseline(cli, tmp_path):
+    run, _, rec = cli
+    bin_dir = tmp_path / "bin"
+    (bin_dir / "systemctl").write_text(
+        '#!/usr/bin/env bash\ncase "$*" in *NRestarts*) echo 50693 ;; *) exit 0 ;; esac\n', newline="\n")
+    (bin_dir / "journalctl").write_text('#!/usr/bin/env bash\necho "main.ready"\n', newline="\n")
+    (bin_dir / "sleep").write_text('#!/usr/bin/env bash\nexit 0\n', newline="\n")
+    for f in bin_dir.iterdir():
+        f.chmod(0o755)
+    stub = 'panel_ready() { return 0; }; '
+    assert run(stub + 'health_ok "2026-01-01 00:00:00" 50693').returncode == 0
+    assert run(stub + 'health_ok "2026-01-01 00:00:00" 0').returncode != 0
