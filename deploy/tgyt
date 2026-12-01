@@ -841,7 +841,7 @@ cmd_update() {
     # 1. get the new source
     if [[ -n "$from" ]]; then
         [[ -f "$from/VERSION" && -d "$from/deploy" ]] || die "'$from' does not look like a TG→YT Uploader source folder."
-        rsync -a --delete --exclude '__pycache__' --exclude '.pytest_cache' "$from/" "$SRC_DIR/"
+        rsync -a --delete --exclude '.git' --exclude '__pycache__' --exclude '.pytest_cache' "$from/" "$SRC_DIR/"   # keep a git checkout usable for later updates
         info "Using local source: $from"
     elif [[ -d "$SRC_DIR/.git" ]]; then
         retry 3 5 "Fetching the latest version" git -C "$SRC_DIR" fetch --tags --prune origin || die "Could not reach the repository."

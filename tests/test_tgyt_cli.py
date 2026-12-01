@@ -410,3 +410,10 @@ def test_a_rejected_nginx_config_is_rolled_back(cli, tmp_path):
     assert "previous one is back in place" in (res.stdout + res.stderr)
     calls = (rec / "systemctl.calls").read_text(encoding="utf-8") if (rec / "systemctl.calls").exists() else ""
     assert "restart" not in calls
+
+
+def test_update_from_a_folder_keeps_the_git_checkout():
+    """`tgyt update --from DIR` must not wipe /opt/tgyt-src/.git (later `tgyt update`s pull from GitHub)."""
+    text = (ROOT / "deploy" / "tgyt").read_text(encoding="utf-8")
+    line = next(ln for ln in text.splitlines() if '"$from/" "$SRC_DIR/"' in ln)
+    assert "--delete" in line and "--exclude '.git'" in line
