@@ -26,7 +26,7 @@ Run these on the server (they ask for `sudo` themselves if needed).
 |---|---|
 | `tgyt status` | Service state, panel address, mode, relay, certificate expiry, free disk, channels/jobs, last backup |
 | `tgyt logs [-f] [-n 200]` | Show / follow the service log |
-| `tgyt restart` · `start` · `stop` | Control the service |
+| `tgyt restart` · `start` · `stop` | Control the service (`restart`/`start` wait until `/healthz` says the panel is ready) |
 | `tgyt doctor [--deep]` | Verification with a fix for each failure; `--deep` also tests certificate renewal. Ends with a checklist to try by hand. |
 | `tgyt config` | Lists settings (secrets hidden). `tgyt config KEY` changes one: the value is **validated**, the old file is copied to `/var/backups/tgyt`, then you can restart. |
 | `tgyt relay` | Re-run the large-file Telegram login (new session, channel, 2 GB/4 GB detection) |

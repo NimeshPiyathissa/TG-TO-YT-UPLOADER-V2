@@ -64,7 +64,7 @@ Useful diagnostics: `sudo tgyt logs -n 200 | grep -i oauth` shows the request sc
 | `tgyt relay` can't send the login code | Phone number needs the country code (`+1…`). The code arrives **in the Telegram app** (chat "Telegram"), not SMS, if the account is logged in elsewhere. FloodWait = wait the stated seconds. |
 | Doctor: *bot is 'member', must be administrator* / *lacks Post and/or Delete* | Channel → Manage → Administrators → add the bot, enable **Post messages** and **Delete messages**. |
 | Doctor: *relay account is not a member* | Join the relay channel with the relay account (or run `tgyt relay` again and pick the right channel). |
-| Service crash-loops with `AUTH_KEY…` / `SESSION_REVOKED` / `USER_DEACTIVATED` | The session was terminated (Telegram → Devices) or the account was banned. Run `sudo tgyt relay` to create a new session. Never use the same session string on two servers at once. |
+| Dashboard/Telegram warns *Relay session login failed* (`AUTH_KEY_UNREGISTERED`, `SESSION_REVOKED`, `USER_DEACTIVATED`) | The relay session was terminated (Telegram → Devices) or the account was banned. The bot and the panel keep running, but files over 20 MB are refused until you run `sudo tgyt relay` to create a new session. (Older versions crash-looped the whole service and the panel showed *502 Bad Gateway*.) Never use the same session string on two servers at once. |
 | Bot stopped answering after a token change; log shows `SESSION_REVOKED` or `AUTH_KEY_UNREGISTERED` | The bot's saved login belongs to the old token. Set the token with `sudo tgyt config BOT_TOKEN` (it moves the old login aside), not by editing the env file. Already edited by hand? `sudo systemctl stop tgyt`, rename `/var/lib/tgyt/tgyt-bot.session` (e.g. add `.old`), `sudo systemctl start tgyt`. |
 | File larger than 2 GB rejected | The relay account isn't Premium. Premium gives 4 GB. `tgyt config MAX_FILE_BYTES` can't exceed what Telegram allows the account. |
 | Bot messages show plain emoji instead of animated ones; log has `fmt.custom_emoji_removed_by_telegram` | The bot's owner account has no Telegram Premium (or it expired). Telegram only lets a bot send custom emoji if its owner has Premium or it has a Fragment username ([4.1](04-telegram-setup.md#41-create-the-bot-and-get-its-token-botfather)). Renew Premium on the account that owns the bot in BotFather, or transfer the bot to a Premium account. No app change is needed. |
@@ -92,7 +92,24 @@ sudo tgyt logs -n 80
 | `Address already in use` | Another process uses port 8001 (or the panel port in loopback mode): `sudo ss -ltnp`. |
 | `Unauthorized` / `ACCESS_TOKEN_INVALID` from Telegram | The bot token was revoked. `sudo tgyt config BOT_TOKEN`. |
 | `database is locked` / permission errors | `sudo chown -R tgyt:tgyt /var/lib/tgyt` |
-| Restarts repeatedly | `systemctl status tgyt` shows `MemoryMax`? On tiny servers keep swap enabled (the installer adds it); lower `MAX_CONCURRENT_DOWNLOADS`. |
+| Restarts repeatedly | `systemctl status tgyt` shows `MemoryMax`? On tiny servers keep swap enabled (the installer adds it); lower `MAX_CONCURRENT_DOWNLOADS`. systemd never gives up (`StartLimitIntervalSec=0`), so once the cause is fixed it comes back by itself. |
+
+## <a id="restarting"></a>Panel says "Restarting, please wait" (or 502 Bad Gateway)
+
+The panel's **Restart service** button replies first, then the app exits cleanly and systemd starts it again (no sudo involved). Meanwhile
+you see a *Restarting, please wait…* page that checks `/healthz` every 1.5 s and opens the panel again by itself, usually within
+15 seconds. nginx shows the same page for any 502/503/504 while the app is down (updates, reboots).
+
+If it doesn't come back within a minute:
+
+```bash
+sudo tgyt status                              # is it running, how often has it restarted (NRestarts)?
+curl -s http://127.0.0.1:8001/healthz        # {"status":"ok",...} once the app is ready (hostname mode)
+sudo tgyt logs -n 80                          # the reason it isn't starting
+```
+
+A plain nginx *502 Bad Gateway* page (instead of the *Restarting* page) means the server still has the nginx config of an older
+version: run `sudo tgyt update` (it refreshes the config and only reloads nginx) or re-run the installer.
 
 ## <a id="panel-login"></a>Can't log in to the panel
 

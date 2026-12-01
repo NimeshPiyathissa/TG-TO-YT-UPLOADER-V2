@@ -47,6 +47,35 @@ web_url() {
 internal_url() {
     if [[ "$(env_val OAUTH_MODE)" == "loopback" ]]; then printf 'https://127.0.0.1:%s' "$(env_val WEB_PORT)"; else printf 'http://127.0.0.1:8001'; fi
 }
+panel_ready() {  # the app's own readiness probe: /healthz answers {"status":"ok"}
+    curl -ksS --max-time 4 "$(internal_url)/healthz" 2>/dev/null | grep -Eq '"status": ?"ok"'
+}
+
+# Re-render the nginx site from this release's template with the live values (host, port and the
+# certificate paths already in use), so `tgyt update` also delivers web-server changes. nginx is
+# only RELOADED (never restarted), only when something changed, and a rejected config is rolled back.
+refresh_nginx() {
+    local site="${TGYT_NGINX_SITE:-/etc/nginx/sites-available/tgyt.conf}" tmp host port cert key suffix=""
+    [[ "$(env_val OAUTH_MODE)" == "hostname" && -f "$site" && -f "$INSTALL_DIR/deploy/nginx.conf" ]] || return 0
+    command -v nginx >/dev/null 2>&1 || return 0
+    host="$(env_val PUBLIC_HOST)"; port="$(env_val WEB_PORT)"; port="${port:-443}"
+    if [[ "$port" != "443" ]]; then suffix=":$port"; fi
+    cert="$(awk '$1 == "ssl_certificate" { sub(/;$/, "", $2); print $2; exit }' "$site")"
+    key="$(awk '$1 == "ssl_certificate_key" { sub(/;$/, "", $2); print $2; exit }' "$site")"
+    if [[ -z "$host" || -z "$cert" || -z "$key" ]]; then warn "Could not read the current nginx site; left it unchanged."; return 0; fi
+    tmp="$(mktemp)"
+    sed -e "s#__PUBLIC_HOST__#$host#g" -e "s#__WEB_PORT_SUFFIX__#$suffix#g" -e "s#__WEB_PORT__#$port#g"         -e "s#__SSL_CERT__#$cert#g" -e "s#__SSL_KEY__#$key#g" -e "s#__INSTALL_DIR__#$INSTALL_DIR#g"         "$INSTALL_DIR/deploy/nginx.conf" >"$tmp"
+    if cmp -s "$tmp" "$site"; then rm -f "$tmp"; return 0; fi
+    cp -p "$site" "$site.bak"
+    install -m 0644 "$tmp" "$site"; rm -f "$tmp"
+    if nginx -t >>"${LOG_FILE:-/dev/null}" 2>&1 && systemctl reload nginx; then
+        ok "Web server config updated (nginx reloaded, not restarted). Previous copy: $site.bak"
+    else
+        cp -p "$site.bak" "$site"
+        if nginx -t >/dev/null 2>&1; then systemctl reload nginx || true; fi
+        warn "The new nginx config was rejected, so the previous one is back in place. Details: $LOG_FILE"
+    fi
+}
 
 usage() {
     cat <<EOF
@@ -108,9 +137,11 @@ cmd_logs() {
 cmd_service() {  # start|stop|restart
     need_root "$@"
     systemctl "$1" tgyt
-    sleep 2
     if [[ "$1" == "stop" ]]; then ok "Stopped."; return; fi
-    if systemctl is-active --quiet tgyt; then ok "tgyt is running."; else err "tgyt is not running. See: tgyt logs"; return 1; fi
+    # "active" alone proves little (the process may still be logging in); wait for the app itself.
+    if wait_for 90 2 panel_ready; then ok "tgyt is running and the panel is ready."
+    elif systemctl is-active --quiet tgyt; then warn "tgyt is running but the panel is not answering yet. See: tgyt logs"; return 1
+    else err "tgyt is not running. See: tgyt logs"; return 1; fi
 }
 
 # =========================================================================================
@@ -709,10 +740,9 @@ health_ok() {  # healthy = active for ~20s, no restarts, panel answers, no fatal
     for i in $(seq 1 24); do
         sleep 3
         systemctl is-active --quiet tgyt || continue
-        code="$(curl -ksS -o /dev/null -w '%{http_code}' --max-time 5 "$(internal_url)/login" 2>/dev/null || true)"
-        [[ "$code" == "200" ]] && break
+        if panel_ready; then code=ok; break; fi
     done
-    [[ "$code" == "200" ]] || return 1
+    [[ "$code" == "ok" ]] || return 1
     sleep 12
     systemctl is-active --quiet tgyt || return 1
     [[ "$(systemctl show tgyt -p NRestarts --value)" -le "${2:-0}" ]] || return 1
@@ -869,7 +899,7 @@ cmd_update() {
     # 4. health check; roll back automatically on failure
     if run "Waiting for the new version to prove itself (up to ~1.5 min)" health_ok "$since" 0; then
         ok "Updated: v$old_version → v$new_version. Previous version kept for 'tgyt rollback'."
-        [[ -f "$INSTALL_DIR/deploy/nginx.conf" ]] && info "If this release changed the web server config, re-run: sudo $INSTALL_DIR/deploy/install.sh (keeps your settings)."
+        refresh_nginx
     else
         err "The new version did not pass the health check."
         update_rollback "$snap" "$old_version" "$old_commit"

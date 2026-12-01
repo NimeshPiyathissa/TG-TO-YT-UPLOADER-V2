@@ -351,3 +351,62 @@ def test_github_repo_of_understands_every_url_form(cli):
     assert res.returncode == 0, res.stderr
     for u, want in urls.items():
         assert f"{u} => [{want}]" in res.stdout
+
+
+# --- `tgyt update` refreshes the nginx site (reload only, never restart) -------------------
+
+LIVE_CERT = "/etc/letsencrypt/live/panel.example.com/fullchain.pem"
+LIVE_KEY = "/etc/letsencrypt/live/panel.example.com/privkey.pem"
+
+
+def _nginx_setup(tmp_path, nginx_t_ok=True):
+    bin_dir, rec = tmp_path / "bin", tmp_path / "rec"
+    (bin_dir / "nginx").write_text(
+        f'#!/usr/bin/env bash\nprintf "%s\n" "$*" >> "{rec.as_posix()}/nginx.calls"\nexit {0 if nginx_t_ok else 1}\n', newline="\n")
+    (bin_dir / "systemctl").write_text(
+        f'#!/usr/bin/env bash\nprintf "%s\n" "$*" >> "{rec.as_posix()}/systemctl.calls"\n', newline="\n")
+    for f in bin_dir.iterdir():
+        f.chmod(0o755)
+    install = tmp_path / "opt"
+    (install / "deploy").mkdir(parents=True)
+    shutil.copy(ROOT / "deploy" / "nginx.conf", install / "deploy" / "nginx.conf")
+    with (tmp_path / "tgyt.env").open("a", encoding="utf-8", newline="\n") as f:
+        f.write("OAUTH_MODE=hostname\nPUBLIC_HOST=panel.example.com\nWEB_PORT=443\n")
+    site = tmp_path / "tgyt.conf"
+    old = ("# old release\nserver {\n    listen 443 ssl;\n    server_name panel.example.com;\n"
+           f"    ssl_certificate     {LIVE_CERT};\n    ssl_certificate_key {LIVE_KEY};\n}}\n")
+    site.write_text(old, encoding="utf-8", newline="\n")
+    script = f'INSTALL_DIR="{install.as_posix()}"; export TGYT_NGINX_SITE="{site.as_posix()}"; refresh_nginx'
+    return site, old, rec, script, install
+
+
+def test_update_refreshes_the_nginx_site_with_live_values_and_only_reloads(cli, tmp_path):
+    run, _, _ = cli
+    site, old, rec, script, install = _nginx_setup(tmp_path)
+    res = run(script)
+    assert res.returncode == 0, res.stderr
+    new = site.read_text(encoding="utf-8")
+    assert "error_page 502 503 504 /tgyt-restarting.html;" in new
+    assert f"alias {install.as_posix()}/web/static/restarting.html;" in new
+    assert f"ssl_certificate     {LIVE_CERT};" in new and f"ssl_certificate_key {LIVE_KEY};" in new
+    assert "server_name panel.example.com;" in new and "return 301 https://$host$request_uri;" in new
+    assert "__" not in new.replace("__pycache__", "")          # every placeholder filled in
+    assert (tmp_path / "tgyt.conf.bak").read_text(encoding="utf-8") == old
+    calls = (rec / "systemctl.calls").read_text(encoding="utf-8").split("\n")
+    assert "reload nginx" in calls and not any(c.startswith("restart") for c in calls)
+
+    # Nothing changed -> nothing touched, no reload.
+    (rec / "systemctl.calls").unlink()
+    assert run(script).returncode == 0
+    assert not (rec / "systemctl.calls").exists()
+
+
+def test_a_rejected_nginx_config_is_rolled_back(cli, tmp_path):
+    run, _, _ = cli
+    site, old, rec, script, _ = _nginx_setup(tmp_path, nginx_t_ok=False)
+    res = run(script)
+    assert res.returncode == 0
+    assert site.read_text(encoding="utf-8") == old
+    assert "previous one is back in place" in (res.stdout + res.stderr)
+    calls = (rec / "systemctl.calls").read_text(encoding="utf-8") if (rec / "systemctl.calls").exists() else ""
+    assert "restart" not in calls

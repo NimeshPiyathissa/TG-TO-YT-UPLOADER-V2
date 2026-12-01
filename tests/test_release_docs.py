@@ -100,19 +100,32 @@ def test_version_matches_latest_changelog_release():
     assert f"release-v{version}-" in (ROOT / "README.md").read_text(encoding="utf-8")
 
 
-# SHA-256 of the maintainer's staging domain and IP. Only hashes are kept here, so the values themselves are never published.
+# SHA-256 of the maintainer's own domain and every server IP it has used (current production and the
+# former ones). Only hashes are kept here, so the values themselves are never published.
 STAGING_HASHES = {
-    "c750d4481941a75e14530df6d168a2d68deff918b1956111cf06eef95ece16f8",
-    "5c0f8355006fd47e8a2050b3ed519aa7a439c89ffab0ba4f7bb2e536ac8654ea",
+    "c750d4481941a75e14530df6d168a2d68deff918b1956111cf06eef95ece16f8",   # the panel's domain
+    "5c0f8355006fd47e8a2050b3ed519aa7a439c89ffab0ba4f7bb2e536ac8654ea",   # former server
+    "7404a84e0703dd49eee6e006c36826e00caabdde09913833aea60dfbed9eea85",   # former server
+    "439e114baee12ba980043082b008c88fcd0a3c1f096ebd5c48a4423095d48adb",   # current production server
 }
 CANDIDATE = re.compile(r"\b(?:\d{1,3}(?:\.\d{1,3}){3}|(?:[a-z0-9-]+\.)+[a-z]{2,})\b", re.I)
+
+
+def _published_text_files():
+    """Every file a release ships (code, deploy scripts, docs, tests), not just the docs."""
+    skip_dirs = {".git", "venv", ".venv", "__pycache__", ".pytest_cache", "node_modules", ".ruff_cache"}
+    text_ext = {".py", ".md", ".sh", ".html", ".js", ".css", ".conf", ".service", ".timer", ".toml", ".ini",
+                ".txt", ".yml", ".yaml", ".example", ".local", ".cfg", ""}
+    for p in ROOT.rglob("*"):
+        if p.is_file() and not skip_dirs.intersection(p.relative_to(ROOT).parts) and p.suffix in text_ext:
+            yield p
 
 
 def test_no_staging_environment_details_in_published_files():
     """Docs use placeholders (example.com, 203.0.113.10); the maintainer's own test server must not leak into them."""
     hits = []
-    for p in [*DOCS, ROOT / ".env.example", ROOT / "deploy" / "install.conf.example"]:
-        for token in set(CANDIDATE.findall(p.read_text(encoding="utf-8"))):
+    for p in _published_text_files():
+        for token in set(CANDIDATE.findall(p.read_text(encoding="utf-8", errors="ignore"))):
             # a hostname can appear as a suffix: upload.<domain> must match the domain's hash too
             parts = token.lower().split(".")
             for i in range(len(parts) - 1):

@@ -15,7 +15,8 @@
 
 - Dedicated system user `tgyt` with **no login shell**.
 - systemd sandbox: `NoNewPrivileges`, `PrivateTmp`, `ProtectSystem=strict`, `ProtectHome`, narrow `ReadWritePaths`, kernel protections, **memory limit**.
-- The service has **no** privileges beyond its own user: no sudo rule. The panel's *Restart* button simply makes the app exit cleanly, and systemd's `Restart=always` starts it again.
+- The service has **no** privileges beyond its own user: no sudo rule (the installer removes the one very old versions added). The panel's *Restart* button replies to the browser first, then the app exits cleanly and systemd's `Restart=always` starts it again.
+- `/healthz` is the only page served without a login. It answers `{"status":"ok","boot":"<random id per start>"}` and nothing else: no version, no settings, no counts.
 - **ufw** firewall: SSH, 80 (certificate challenge/redirect), and the panel port; everything else denied.
 - **fail2ban** on SSH: 5 failures in 10 minutes → 1-hour ban. Bans go through ufw, which only blocks *new* connections, so a ban never cuts an SSH session that is already open.
   An existing `/etc/fail2ban/jail.d/tgyt.local` is never overwritten, so your own tuning survives a re-run.

@@ -42,6 +42,8 @@ SELFSIGNED_CERT = "/etc/tgyt/tls/selfsigned.crt"
 SELFSIGNED_KEY = "/etc/tgyt/tls/selfsigned.key"
 RELAY_START_TIMEOUT_S = 60.0
 RELAY_ALERT_TIMEOUT_S = 15.0
+# An open live-progress stream (/events) must not hold a restart up until systemd kills us.
+WEB_SHUTDOWN_GRACE_S = 5
 
 
 def _blank_admin_password_in_env_file() -> None:
@@ -88,11 +90,11 @@ def _build_uvicorn_config(app) -> uvicorn.Config:
         return uvicorn.Config(
             app, host="0.0.0.0", port=settings.web_port,
             ssl_certfile=SELFSIGNED_CERT, ssl_keyfile=SELFSIGNED_KEY,
-            log_config=None, access_log=False,
+            log_config=None, access_log=False, timeout_graceful_shutdown=WEB_SHUTDOWN_GRACE_S,
         )
     return uvicorn.Config(
         app, host="127.0.0.1", port=INTERNAL_WEB_PROXY_PORT,
-        log_config=None, access_log=False,
+        log_config=None, access_log=False, timeout_graceful_shutdown=WEB_SHUTDOWN_GRACE_S,
     )
 
 
@@ -191,6 +193,7 @@ async def _serve(store: Store) -> None:
 
     def _signal_handler() -> None:
         log.info("main.shutdown_signal")
+        web_app.state.shutting_down = True   # /healthz -> 503, live streams end
         stop_event.set()
 
     loop = asyncio.get_running_loop()

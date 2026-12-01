@@ -1,0 +1,83 @@
+<!doctype html>
+<!-- Self-contained on purpose: nginx serves this file for 502/503/504 while the app is down,
+     so it cannot load anything from the app. The panel's Restart button also lands here
+     (?boot=<old process id>&next=/settings). It polls /healthz and continues once a process
+     answers "ok" (a NEW one, if ?boot was given). Without JavaScript it simply refreshes. -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>Restarting… · TG→YT Uploader</title>
+<noscript><meta http-equiv="refresh" content="8"></noscript>
+<style>
+  :root { color-scheme: light dark; --bg:#f6f7f9; --card:#fff; --fg:#1d2330; --muted:#5d6676; --accent:#2f6fec; }
+  @media (prefers-color-scheme: dark) { :root { --bg:#12151b; --card:#1b2029; --fg:#e7eaf0; --muted:#9aa3b2; --accent:#6c9cff; } }
+  * { box-sizing: border-box; }
+  body { margin:0; min-height:100vh; display:grid; place-items:center; background:var(--bg); color:var(--fg);
+         font:16px/1.5 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; padding:24px; }
+  main { background:var(--card); border-radius:14px; padding:32px 28px; max-width:420px; width:100%;
+         box-shadow:0 1px 3px rgba(0,0,0,.08), 0 8px 24px rgba(0,0,0,.06); text-align:center; }
+  h1 { font-size:1.3rem; margin:16px 0 6px; }
+  p { margin:6px 0; color:var(--muted); }
+  .spin { width:40px; height:40px; margin:0 auto; border-radius:50%; border:4px solid rgba(127,127,127,.25);
+          border-top-color:var(--accent); animation:spin 0.9s linear infinite; }
+  .done .spin { animation:none; border-color:var(--accent); }
+  @keyframes spin { to { transform:rotate(360deg); } }
+  @media (prefers-reduced-motion: reduce) { .spin { animation-duration:3s; } }
+  a { color:var(--accent); }
+  small { display:block; margin-top:14px; color:var(--muted); }
+</style>
+</head>
+<body>
+<main id="box" role="status" aria-live="polite">
+  <div class="spin" aria-hidden="true"></div>
+  <h1 id="title">Restarting, please wait…</h1>
+  <p id="detail">The panel is starting up. This page reloads by itself when it is back, usually within 15 seconds.</p>
+  <p>Queued and running jobs continue automatically after the restart.</p>
+  <small id="slow" hidden>Taking longer than usual. The server may still be starting; it keeps trying.
+    If this lasts more than a few minutes, check on the server: <code>sudo tgyt status</code></small>
+  <small><a id="go" href="/">Open the panel now</a></small>
+</main>
+<script>
+(function () {
+  var q = new URLSearchParams(location.search);
+  var oldBoot = q.get('boot') || '';
+  var next = q.get('next') || '';
+  // Only same-site paths; never "//host" or "/\host" (open redirect).
+  if (!/^\/(?![\/\\])/.test(next)) next = '';
+  var onThisPage = location.pathname === '/static/restarting.html';
+  var target = next || (onThisPage ? '/' : location.pathname + location.search);
+  document.getElementById('go').href = target;
+  var started = Date.now(), seenDown = !oldBoot, okStreak = 0;
+
+  function check() {
+    var ctl = window.AbortController ? new AbortController() : null;
+    var timer = setTimeout(function () { if (ctl) ctl.abort(); }, 4000);
+    fetch('/healthz?t=' + Date.now(), { cache: 'no-store', credentials: 'same-origin', signal: ctl && ctl.signal })
+      .then(function (r) { return r.ok ? r.json() : null; })
+      .catch(function () { return null; })
+      .then(function (h) {
+        clearTimeout(timer);
+        var up = h && h.status === 'ok';
+        if (!up) { seenDown = true; okStreak = 0; }
+        else if (oldBoot && h.boot === oldBoot) { okStreak = 0; }   // still the old process
+        else { okStreak += 1; }
+        // Two healthy answers in a row from the new process, so we don't land on a page that
+        // is still coming up (or on the old process just before it exits).
+        if (okStreak >= 2 && (seenDown || h.boot !== oldBoot)) {
+          document.getElementById('box').className = 'done';
+          document.getElementById('title').textContent = 'Back online';
+          document.getElementById('detail').textContent = 'Reloading the panel…';
+          location.replace(target);
+          return;
+        }
+        if (Date.now() - started > 45000) document.getElementById('slow').hidden = false;
+        setTimeout(check, 1500);
+      });
+  }
+  setTimeout(check, 1000);
+})();
+</script>
+</body>
+</html>

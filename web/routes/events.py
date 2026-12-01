@@ -25,6 +25,13 @@ HEARTBEAT_S = 15.0       # keeps proxies (nginx read timeout is 60s) from closin
 MAX_STREAM_S = 30 * 60   # reconnect now and then so the session is re-checked
 
 
+def _shutting_down(request) -> bool:
+    """True once the app is stopping (restart): end the stream so the web server can exit
+    promptly; the browser's EventSource reconnects to the new process by itself."""
+    state = getattr(getattr(request, "app", None), "state", None)
+    return bool(getattr(state, "shutting_down", False))
+
+
 async def event_stream(request: Request, store, *, tick: float = TICK_S, heartbeat: float = HEARTBEAT_S,
                        max_seconds: float = MAX_STREAM_S):
     started = last_sent = time.monotonic()
@@ -32,7 +39,7 @@ async def event_stream(request: Request, store, *, tick: float = TICK_S, heartbe
     yield "retry: 3000\n\n"
     try:
         while time.monotonic() - started < max_seconds:
-            if await request.is_disconnected():
+            if await request.is_disconnected() or _shutting_down(request):
                 return
             jobs = [job_view(j) for j in await store.list_active_jobs()]
             payload = json.dumps({"jobs": jobs}, separators=(",", ":"))

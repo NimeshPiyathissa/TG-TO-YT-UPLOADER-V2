@@ -130,7 +130,7 @@ and 3.14, a ruff error lint (`ruff check --select E9,F63,F7,F82`), ShellCheck an
 | `test_queue.py`, `test_upload_resume.py`, `test_disk.py` | job lifecycle, resumable upload against a fake Google server, retries, disk-space checks |
 | `test_accounts.py`, `test_multichannel.py`, `test_link_diagnostics.py` | channel linking, Brand Accounts, grouping, default channel, OAuth diagnostics |
 | `test_premium_emoji.py`, `test_telegram_api_usage.py` | real bot handlers through Kurigram's parser; keyword arguments checked against the real Kurigram signatures |
-| `test_live_progress.py`, `test_notify.py`, `test_restart.py` | live progress stream, Telegram notifications from the panel, the panel's Restart button |
+| `test_live_progress.py`, `test_notify.py`, `test_restart.py`, `test_healthz.py` | live progress stream, Telegram notifications from the panel, the Restart button (reply before shutdown, CSRF, nginx *Restarting* page, systemd unit), `/healthz` (also with a revoked relay session) |
 | `test_command_routing.py`, `test_jobs_command.py` | every command reaches its own handler through Kurigram's real dispatcher; `/jobs` replies |
 | `test_store_users.py`, `test_main_exit.py` | concurrent first contact; a startup failure ends the process |
 | `test_release_docs.py` | documentation: every link, anchor and image resolves; README starts with the thumbnail; no placeholders; version matches the changelog |

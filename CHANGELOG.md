@@ -4,6 +4,22 @@ All notable changes to this project. Format based on [Keep a Changelog](https://
 
 ## [Unreleased]
 
+### Fixed
+- **Panel *Restart* led to "502 Bad Gateway".** The request that asks for the restart now always gets its full reply first; only then
+  does the app shut down cleanly (systemd's `Restart=always` starts it again, still without any sudo rule). The browser goes to a
+  *Restarting, please wait…* page that polls the new `/healthz` endpoint and returns to Settings once the **new** process answers.
+  nginx shows the same page for 502/503/504 instead of its bare error. Open live-progress streams no longer hold a restart up.
+- A revoked relay session (`AUTH_KEY_UNREGISTERED`) no longer crash-loops the whole service: the bot and the panel start without
+  the relay, files over 20 MB are refused, the dashboard shows a warning and the owner gets a Telegram message.
+- systemd can no longer give up on the service after a burst of restarts (`StartLimitIntervalSec=0`, `RestartSec=3`,
+  `TimeoutStopSec=45`).
+
+### Added
+- `GET /healthz`: login-free readiness probe (`{"status":"ok","boot":"…"}`, `503` while stopping). `tgyt restart`, `tgyt update` and
+  the installer wait for it instead of only checking that the process exists.
+- `tgyt update` refreshes the nginx site from the release (keeping the host, port and certificate in use) and only **reloads**
+  nginx, only when the config changed; a config nginx rejects is rolled back.
+
 ## [1.0.1] — 2026-11-02 — first public release
 
 ### Added

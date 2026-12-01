@@ -7,11 +7,12 @@ builds the app object.
 """
 from __future__ import annotations
 
+import secrets
 from pathlib import Path
 
 import structlog
 from fastapi import FastAPI, Request
-from fastapi.responses import RedirectResponse, Response
+from fastapi.responses import JSONResponse, RedirectResponse, Response
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from starlette.middleware.sessions import SessionMiddleware
@@ -27,12 +28,16 @@ from web.live import job_view, row_progress
 log = structlog.get_logger(__name__)
 
 BASE_DIR = Path(__file__).parent
-PUBLIC_PATHS = {"/login", "/oauth/callback"}
+PUBLIC_PATHS = {"/login", "/oauth/callback", "/healthz"}
+# A fresh random id per process start. /healthz reports it so the "Restarting..." page can tell
+# the NEW process apart from the old one that is still shutting down. Not a secret.
+BOOT_ID = secrets.token_hex(8)
 
 
 def create_app(store: Store) -> FastAPI:
     app = FastAPI(title="TG->YT Uploader", docs_url=None, redoc_url=None)
     app.state.store = store
+    app.state.shutting_down = False   # set by bot/main.py on SIGTERM; /healthz then answers 503
 
     templates = Jinja2Templates(directory=str(BASE_DIR / "templates"))
     templates.env.globals["csrf_token"] = csrf_token
@@ -116,6 +121,18 @@ def create_app(store: Store) -> FastAPI:
 
     for module in (dashboard, events, channels, users, jobs, videos, logs, settings_routes, account):
         app.include_router(module.router)
+
+    @app.get("/healthz", include_in_schema=False)
+    async def healthz():
+        # No login and nothing sensitive: just "is this process ready to serve the panel?".
+        # The web server only starts after the bot, the job queue and the database are up
+        # (bot/main.py), so a 200 here means the whole app is ready.
+        stopping = app.state.shutting_down
+        return JSONResponse(
+            {"status": "stopping" if stopping else "ok", "boot": BOOT_ID},
+            status_code=503 if stopping else 200,
+            headers={"Cache-Control": "no-store"},
+        )
 
     @app.get("/login")
     async def login_form(request: Request):

@@ -613,8 +613,13 @@ rm -f /etc/sudoers.d/tgyt-restart
 systemctl enable tgyt.service >/dev/null 2>&1
 if [[ "$BACKUP_SCHEDULE" == "yes" ]]; then systemctl enable --now tgyt-backup.timer >/dev/null 2>&1 && ok "Nightly backups enabled (03:30, kept in $BACKUP_DIR)"; fi
 systemctl restart tgyt.service
-if wait_for 45 3 systemctl is-active --quiet tgyt.service; then
-    ok "Service tgyt is running (auto-starts on boot, restarts on failure)"
+panel_ready() {  # the app's readiness probe (no login needed): /healthz answers {"status":"ok"}
+    local url="http://127.0.0.1:8001/healthz"
+    [[ "$OAUTH_MODE" == "loopback" ]] && url="https://127.0.0.1:$WEB_PORT/healthz"
+    systemctl is-active --quiet tgyt.service && curl -ksS --max-time 4 "$url" 2>/dev/null | grep -Eq '"status": ?"ok"'
+}
+if wait_for 90 3 panel_ready; then
+    ok "Service tgyt is running and the panel is ready (auto-starts on boot, restarts on failure)"
 else
     err "The service did not start. Recent log:"; journalctl -u tgyt -n 20 --no-pager | redact | sed 's/^/      /' >&2
     die "tgyt.service failed to start." "The messages above say why (often a wrong value in $ENV_FILE). Fix it with: sudo tgyt config   then: sudo tgyt restart"
@@ -627,7 +632,7 @@ setup_nginx() {
     local suffix; suffix="$(web_suffix)"
     render_vhost() {  # render_vhost CERT KEY
         sed -e "s#__PUBLIC_HOST__#$DOMAIN#g" -e "s#__WEB_PORT_SUFFIX__#$suffix#g" -e "s#__WEB_PORT__#$WEB_PORT#g" \
-            -e "s#__SSL_CERT__#$1#g" -e "s#__SSL_KEY__#$2#g" "$INSTALL_DIR/deploy/nginx.conf" >/etc/nginx/sites-available/tgyt.conf
+            -e "s#__SSL_CERT__#$1#g" -e "s#__SSL_KEY__#$2#g" -e "s#__INSTALL_DIR__#$INSTALL_DIR#g" "$INSTALL_DIR/deploy/nginx.conf" >/etc/nginx/sites-available/tgyt.conf
         ln -sf /etc/nginx/sites-available/tgyt.conf /etc/nginx/sites-enabled/tgyt.conf
         nginx -t >>"$LOG_FILE" 2>&1 || { nginx -t 2>&1 | sed 's/^/      /' >&2; die "nginx rejected its configuration." "See above; then run the installer again."; }
         systemctl reload nginx 2>/dev/null || systemctl restart nginx

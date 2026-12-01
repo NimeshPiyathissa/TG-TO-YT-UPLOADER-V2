@@ -94,7 +94,8 @@ async def save_limits(request: Request, max_concurrent_downloads: int = Form(2),
     return _redirect()
 
 
-RESTART_DELAY_SECONDS = 1.0
+RESTART_DELAY_SECONDS = 0.5
+RESTARTING_PAGE = "/static/restarting.html"
 
 
 def _under_systemd() -> bool:
@@ -102,19 +103,39 @@ def _under_systemd() -> bool:
     return bool(os.environ.get("INVOCATION_ID"))
 
 
+async def _begin_shutdown(app) -> None:
+    """Runs only AFTER the response has been sent (Starlette background task), so the request
+    that asked for the restart is never cut off. /healthz turns 503 at once; the SIGTERM follows
+    shortly and takes the normal clean-shutdown path (same as `systemctl stop`): the job queue
+    releases its leases, then the process exits and systemd's Restart=always starts a new one."""
+    app.state.shutting_down = True
+    _send_sigterm_later(RESTART_DELAY_SECONDS)
+
+
+def _send_sigterm_later(delay: float) -> None:
+    asyncio.get_running_loop().call_later(delay, os.kill, os.getpid(), signal.SIGTERM)
+
+
 @router.post("/settings/restart")
 async def restart_service(request: Request, csrf_ok: None = Depends(require_csrf)):
+    from fastapi.responses import RedirectResponse
+    from starlette.background import BackgroundTask
+
+    from web.app import BOOT_ID
+
     user = auth.current_user(request)
     await request.app.state.store.write_audit("app_user", user["username"] if user else None, "service_restart_requested")
     if not _under_systemd():
         flash(request, "This process isn't running as the tgyt system service, so nothing would start it again. Restart it by hand.", "error")
         return _redirect()
-    # sudo can't work here: the unit sets NoNewPrivileges. Instead shut down cleanly (same path as
-    # `systemctl stop`) and let the unit's Restart=always start a fresh process. The delay lets
-    # this redirect reach the browser first.
-    asyncio.get_running_loop().call_later(RESTART_DELAY_SECONDS, os.kill, os.getpid(), signal.SIGTERM)
-    flash(request, "Restarting. The panel will be unreachable for a few seconds; queued jobs resume afterwards.", "success")
-    return _redirect()
+    # No sudo: the unit sets NoNewPrivileges (a sudoers rule could never work, and would weaken the
+    # sandbox). The "detached step" is systemd itself: we reply first, then exit cleanly, and
+    # Restart=always starts a fresh process. The browser goes to a self-contained page that
+    # polls /healthz until a NEW process (different boot id) answers, then returns to Settings.
+    return RedirectResponse(
+        f"{RESTARTING_PAGE}?boot={BOOT_ID}&next=/settings", status_code=303,
+        background=BackgroundTask(_begin_shutdown, request.app),
+    )
 
 
 def _redirect():

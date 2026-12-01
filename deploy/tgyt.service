@@ -2,6 +2,9 @@
 Description=tgyt-uploader (Telegram bot + admin web UI)
 After=network-online.target
 Wants=network-online.target
+# Never give up: a burst of restarts (Restart button, updates, a crash loop while Telegram or the
+# network is down) must not leave the service in a permanent "failed" (start-limit-hit) state.
+StartLimitIntervalSec=0
 
 [Service]
 Type=simple
@@ -12,7 +15,12 @@ EnvironmentFile=/etc/tgyt/tgyt.env
 Environment=TGYT_ENV_FILE=/etc/tgyt/tgyt.env
 ExecStart=/opt/tgyt-uploader/venv/bin/python -m bot.main
 Restart=always
-RestartSec=5
+# Fixed short delay. (No RestartSteps backoff: systemd counts every panel-button restart as an
+# automatic restart and only resets that counter on a manual start, so a backoff would make the
+# button slower each time it is used.)
+RestartSec=3
+# Room for the job queue to release its leases; running jobs resume after the restart.
+TimeoutStopSec=45
 MemoryMax=2G
 Nice=5
 
